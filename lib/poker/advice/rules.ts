@@ -4,21 +4,21 @@
  * hand always comes back with usable advice.
  */
 import { getHandbookTipsForColor } from "@/lib/poker/handbookData";
-import { actionShare, sizingShare } from "@/lib/poker/stats";
+import { ACTION_GROUPS, actionGroupShare, sizingShare } from "@/lib/poker/stats";
 import type { GeneratedAdvice } from "@/lib/poker/advice/schema";
 import type { PlayerStats, PokerColorCode } from "@/types/poker";
 
 /** Below this many hands the rules keep the player gray (待观察). */
 export const RULES_MIN_SAMPLE = 5;
 
-export const AGGRESSIVE_TAGS = ["3B", "4B", "Squeeze", "Check-Raise", "Jam", "Barrel", "Donk"];
-export const PASSIVE_TAGS = ["Limp", "Call", "Check-Call"];
+export const AGGRESSIVE_TAGS = ACTION_GROUPS.aggressive;
+export const PASSIVE_TAGS = ACTION_GROUPS.passive;
 export const BIG_SIZING = ["large", "overbet", "jam"];
 
 export function classifyColor(stats: PlayerStats, sampleCount: number): PokerColorCode {
   if (sampleCount < RULES_MIN_SAMPLE || stats.total < RULES_MIN_SAMPLE) return "gray";
-  const aggression = actionShare(stats, AGGRESSIVE_TAGS);
-  const passive = actionShare(stats, PASSIVE_TAGS);
+  const aggression = actionGroupShare(stats, "aggressive");
+  const passive = actionGroupShare(stats, "passive");
   const big = sizingShare(stats, BIG_SIZING);
 
   if (aggression >= 0.35) return "red";

@@ -9,6 +9,19 @@ import type {
   ProfileConfidence,
 } from "@/types/poker";
 
+/**
+ * Action groups used for player classification. A hand counts toward a group
+ * once if it carries any of the group's tags.
+ */
+export type ActionGroup = "aggressive" | "passive";
+
+export const ACTION_GROUPS: Record<ActionGroup, readonly string[]> = {
+  aggressive: ["3B", "4B", "Squeeze", "Check-Raise", "Jam", "Barrel", "Donk"],
+  passive: ["Limp", "Call", "Check-Call"],
+};
+
+const ACTION_GROUP_NAMES = Object.keys(ACTION_GROUPS) as ActionGroup[];
+
 export type StatsObservation = Pick<
   PokerHandObservation,
   "street" | "position" | "action_tags" | "sizing_bucket" | "showdown_cards" | "board_texture"
@@ -19,6 +32,7 @@ export function emptyStats(): PlayerStats {
     total: 0,
     byPosition: {},
     byAction: {},
+    byActionGroup: { aggressive: 0, passive: 0 },
     bySizing: {},
     byStreet: { preflop: 0, flop: 0, turn: 0, river: 0 },
     byBoardTexture: {},
@@ -38,7 +52,11 @@ export function aggregateStats(observations: readonly StatsObservation[]): Playe
   for (const obs of observations) {
     stats.total += 1;
     bump(stats.byPosition, obs.position);
-    for (const tag of new Set(obs.action_tags ?? [])) bump(stats.byAction, tag);
+    const tags = new Set(obs.action_tags ?? []);
+    for (const tag of tags) bump(stats.byAction, tag);
+    for (const group of ACTION_GROUP_NAMES) {
+      if (ACTION_GROUPS[group].some((tag) => tags.has(tag))) bump(stats.byActionGroup, group);
+    }
     bump(stats.bySizing, obs.sizing_bucket);
     if (STREETS.includes(obs.street)) stats.byStreet[obs.street] += 1;
     bump(stats.byBoardTexture, obs.board_texture);
@@ -55,14 +73,12 @@ export function confidenceFor(sampleCount: number): ProfileConfidence {
 }
 
 /**
- * Share of recorded hands that carry any of `tags`, in [0, 1]. Each hand
- * counts a tag at most once, so the sum over tags is an upper bound that is
- * capped at 1.
+ * Share of recorded hands, in [0, 1], that carry at least one tag of the
+ * action group. A hand with several of the group's tags counts once.
  */
-export function actionShare(stats: PlayerStats, tags: readonly string[]): number {
+export function actionGroupShare(stats: PlayerStats, group: ActionGroup): number {
   if (stats.total === 0) return 0;
-  const hits = tags.reduce((sum, tag) => sum + (stats.byAction[tag] ?? 0), 0);
-  return Math.min(1, hits / stats.total);
+  return Math.min(1, (stats.byActionGroup?.[group] ?? 0) / stats.total);
 }
 
 export function sizingShare(stats: PlayerStats, buckets: readonly string[]): number {

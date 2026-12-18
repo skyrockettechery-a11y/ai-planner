@@ -48,6 +48,8 @@ export interface PlayerStats {
   total: number;
   byPosition: Record<string, number>;
   byAction: Record<string, number>;
+  /** Hands with at least one tag of each action group; a hand counts once. */
+  byActionGroup: Record<string, number>;
   bySizing: Record<string, number>;
   byStreet: Record<PokerStreet, number>;
   byBoardTexture: Record<string, number>;

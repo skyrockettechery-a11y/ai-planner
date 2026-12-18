@@ -9,7 +9,12 @@ import { buildAdvicePrompt, toPromptObservation } from "@/lib/poker/advice/promp
 import { buildRuleAdvice, classifyColor } from "@/lib/poker/advice/rules";
 import { parseGeneratedAdvice, parseJsonText } from "@/lib/poker/advice/schema";
 import { formatPokerAiLog } from "@/lib/poker/log";
-import { aggregateStats, confidenceFor, type StatsObservation } from "@/lib/poker/stats";
+import {
+  actionGroupShare,
+  aggregateStats,
+  confidenceFor,
+  type StatsObservation,
+} from "@/lib/poker/stats";
 import { parseObservationBody } from "@/lib/poker/validate";
 import type { PokerHandObservation } from "@/types/poker";
 
@@ -106,6 +111,49 @@ describe("stats and rules fallback", () => {
       Array.from({ length: 6 }, (_, i) => obs({ action_tags: ["C-bet"], sizing_bucket: i < 3 ? "large" : "small" })),
     );
     assert.equal(classifyColor(big, 6), "blue");
+  });
+
+  it("counts a hand with several tags of one action group once (M13-R1)", () => {
+    const observations = [
+      obs({ action_tags: ["3B", "4B", "Jam"] }),
+      ...Array.from({ length: 5 }, () => obs({ action_tags: ["C-bet"] })),
+    ];
+    const stats = aggregateStats(observations);
+    assert.equal(stats.byActionGroup.aggressive, 1, "one hand, one count");
+    assert.equal(actionGroupShare(stats, "aggressive"), 1 / 6);
+    // Per-tag counts are unchanged.
+    assert.equal(stats.byAction["3B"], 1);
+    assert.equal(stats.byAction["4B"], 1);
+    assert.equal(stats.byAction["Jam"], 1);
+    // 1/6 ≈ 16.7% is below the 35% aggression threshold: not red.
+    assert.notEqual(classifyColor(stats, 6), "red");
+    assert.equal(classifyColor(stats, 6), "gray");
+  });
+
+  it("counts multi-tag passive hands once and keeps one-tag-per-hand behavior", () => {
+    const passive = aggregateStats([
+      obs({ action_tags: ["Limp", "Call", "Check-Call"] }),
+      obs({ action_tags: ["Limp", "Call"] }),
+      ...Array.from({ length: 4 }, () => obs({ action_tags: ["C-bet"] })),
+    ]);
+    assert.equal(passive.byActionGroup.passive, 2);
+    assert.equal(actionGroupShare(passive, "passive"), 2 / 6);
+    assert.equal(classifyColor(passive, 6), "gray", "2/6 is below the 50% passive threshold");
+
+    const tags = ["3B", "4B", "Squeeze", "Check-Raise", "Jam", "Barrel"];
+    const oneEach = aggregateStats(tags.map((tag) => obs({ action_tags: [tag] })));
+    assert.equal(actionGroupShare(oneEach, "aggressive"), 1);
+    assert.equal(classifyColor(oneEach, 6), "red", "six one-tag aggressive hands are still red");
+  });
+
+  it("reaches the red threshold only by distinct hands", () => {
+    const twoOfSix = aggregateStats([
+      obs({ action_tags: ["3B", "Jam"] }),
+      obs({ action_tags: ["Squeeze"] }),
+      ...Array.from({ length: 4 }, () => obs({})),
+    ]);
+    assert.equal(actionGroupShare(twoOfSix, "aggressive"), 2 / 6);
+    assert.notEqual(classifyColor(twoOfSix, 6), "red", "2/6 ≈ 33% < 35%");
   });
 
   it("builds valid advice and flags drift between known colors", () => {
