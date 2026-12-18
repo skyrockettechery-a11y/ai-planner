@@ -12,6 +12,8 @@ import { DoingNowSection } from "@/components/DoingNowSection";
 import { ImportLocalBanner } from "@/components/ImportLocalBanner";
 import { SmartDailySchedule } from "@/components/SmartDailySchedule";
 import { TaskForm } from "@/components/TaskForm";
+import { PokerHandbookTab } from "@/components/PokerHandbookTab";
+import { PokerTableAnalyzer } from "@/components/PokerTableAnalyzer";
 import { TodaysPlan } from "@/components/TodaysPlan";
 import { useAuth } from "@/hooks/useAuth";
 import { useCloudSync } from "@/hooks/useCloudSync";
@@ -62,6 +64,7 @@ export function PlannerApp({ devSupabaseDiagnostic = null }: PlannerAppProps) {
   // Bumped when the schedule finds Google Calendar access revoked, which
   // remounts the Calendar card so it re-checks its connection status.
   const [calendarCardEpoch, setCalendarCardEpoch] = useState(0);
+  const [activeModule, setActiveModule] = useState<"tasks" | "poker" | "handbook">("tasks");
 
   const ready = hydrated && !authLoading && !authCompleting;
   useCloudSync(user?.id, ready && Boolean(user));
@@ -139,6 +142,51 @@ export function PlannerApp({ devSupabaseDiagnostic = null }: PlannerAppProps) {
         />
       </header>
 
+      <nav className="grid grid-cols-3 gap-1.5 rounded-2xl border border-zinc-200 bg-zinc-100 p-1">
+        <button
+          type="button"
+          onClick={() => setActiveModule("tasks")}
+          className={`rounded-xl py-2 text-xs font-semibold transition ${
+            activeModule === "tasks"
+              ? "bg-white text-zinc-900 shadow-sm"
+              : "text-zinc-600 hover:text-zinc-900"
+          }`}
+        >
+          Tasks 日程
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveModule("poker")}
+          className={`rounded-xl py-2 text-xs font-semibold transition ${
+            activeModule === "poker"
+              ? "bg-white text-zinc-900 shadow-sm"
+              : "text-zinc-600 hover:text-zinc-900"
+          }`}
+        >
+          Poker 分析器
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveModule("handbook")}
+          className={`rounded-xl py-2 text-xs font-semibold transition ${
+            activeModule === "handbook"
+              ? "bg-white text-zinc-900 shadow-sm"
+              : "text-zinc-600 hover:text-zinc-900"
+          }`}
+        >
+          打法手册
+        </button>
+      </nav>
+
+      {activeModule === "poker" && (
+        <PokerTableAnalyzer userId={user?.id ?? null} />
+      )}
+
+      {activeModule === "handbook" && <PokerHandbookTab />}
+
+      {activeModule === "tasks" && (
+        <>
+
       <TaskForm onAdd={addTask} />
 
       {showImportBanner && (
@@ -197,6 +245,8 @@ export function PlannerApp({ devSupabaseDiagnostic = null }: PlannerAppProps) {
         onDelete={handleDelete}
         onQuadrantChange={setQuadrant}
       />
+        </>
+      )}
     </div>
   );
 }
