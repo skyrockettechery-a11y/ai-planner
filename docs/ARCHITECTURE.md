@@ -56,7 +56,7 @@ After Mission 08, the home screen renders top to bottom:
 7. **Active Tasks** — quadrant or list view
 8. **Completed Tasks** — collapsible completed section
 
-A tab switch at the top (Mission 13) selects **Tasks 日程** (the layout above), **Poker 分析器** or **打法手册**. The poker analyzer stays mounted while hidden so the seat map survives tab switches, and is keyed by user id.
+A tab switch at the top (Mission 13) selects **Tasks 日程** (the layout above), **Poker 分析器** or **打法手册**. The poker analyzer mounts on first visit and then stays mounted while hidden, so the seat map survives tab switches; it is keyed by user id.
 
 ---
 

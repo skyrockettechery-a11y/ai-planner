@@ -66,6 +66,8 @@ export function PlannerApp({ devSupabaseDiagnostic = null }: PlannerAppProps) {
   const [calendarCardEpoch, setCalendarCardEpoch] = useState(0);
   const [activeModule, setActiveModule] = useState<"tasks" | "poker" | "handbook">("tasks");
   const [handbookFocus, setHandbookFocus] = useState<string | null>(null);
+  // Mounted on first visit only, so task-only sessions never query poker tables.
+  const [pokerVisited, setPokerVisited] = useState(false);
 
   const ready = hydrated && !authLoading && !authCompleting;
   useCloudSync(user?.id, ready && Boolean(user));
@@ -157,7 +159,10 @@ export function PlannerApp({ devSupabaseDiagnostic = null }: PlannerAppProps) {
         </button>
         <button
           type="button"
-          onClick={() => setActiveModule("poker")}
+          onClick={() => {
+            setPokerVisited(true);
+            setActiveModule("poker");
+          }}
           className={`rounded-xl py-2 text-xs font-semibold transition ${
             activeModule === "poker"
               ? "bg-white text-zinc-900 shadow-sm"
@@ -182,18 +187,21 @@ export function PlannerApp({ devSupabaseDiagnostic = null }: PlannerAppProps) {
         </button>
       </nav>
 
-      {/* Kept mounted while hidden so the seat map survives tab switches;
-          keyed by user so another account never sees stale players. */}
-      <div hidden={activeModule !== "poker"}>
-        <PokerTableAnalyzer
-          key={user?.id ?? "signed-out"}
-          userId={user?.id ?? null}
-          onOpenHandbook={(sectionId) => {
-            setHandbookFocus(sectionId);
-            setActiveModule("handbook");
-          }}
-        />
-      </div>
+      {/* Mounted on first visit, then kept while hidden so the seat map
+          survives tab switches; keyed by user so another account never sees
+          stale players. */}
+      {pokerVisited && (
+        <div hidden={activeModule !== "poker"}>
+          <PokerTableAnalyzer
+            key={user?.id ?? "signed-out"}
+            userId={user?.id ?? null}
+            onOpenHandbook={(sectionId) => {
+              setHandbookFocus(sectionId);
+              setActiveModule("handbook");
+            }}
+          />
+        </div>
+      )}
 
       {activeModule === "handbook" && (
         <PokerHandbookTab key={handbookFocus ?? "all"} focusSectionId={handbookFocus} />
