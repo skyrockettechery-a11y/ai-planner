@@ -1,56 +1,55 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { PlayerProfileCard } from "@/components/poker/PlayerProfileCard";
+import { QuickLogger, type QuickLogPayload } from "@/components/poker/QuickLogger";
+import { SeatAssignPanel, SeatChips } from "@/components/poker/SeatPicker";
+import { usePokerTablePrefs } from "@/hooks/usePokerTablePrefs";
+import { POKER_AI_ERROR_MESSAGES, describePokerApiError } from "@/lib/poker/messages";
 import { createClient } from "@/lib/supabase/client";
-import {
-  COLOR_CODE_META,
-  POKER_ACTION_TAGS,
-  POKER_OUTCOME_TAGS,
-  POKER_POSITIONS,
-  POKER_RANKS,
-  POKER_SIZING_BUCKETS,
-  POKER_STREETS,
-  POKER_SUITS,
-  type PokerPlayer,
-  type PokerSizingBucket,
-  type PokerStreet,
-} from "@/types/poker";
+import type { ExploitAdvice, PlayerProfile, PokerAdviceResponse } from "@/types/poker";
 
 interface PokerTableAnalyzerProps {
   userId: string | null;
+  /** Switches to the handbook tab, focused on a section. */
+  onOpenHandbook?: (sectionId: string) => void;
 }
 
-const SEAT_NUMBERS = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+type Feedback = { tone: "ok" | "warn" | "error"; text: string } | null;
 
-export function PokerTableAnalyzer({ userId }: PokerTableAnalyzerProps) {
+const FEEDBACK_STYLES = {
+  ok: "bg-emerald-50 text-emerald-800",
+  warn: "bg-amber-50 text-amber-900",
+  error: "bg-rose-50 text-rose-800",
+} as const;
+
+/**
+ * Poker table analyzer (Mission 13): seat map, behavior-only player
+ * profiles, one-thumb hand logger and structured exploit advice. Players and
+ * advice history are read under RLS; profile updates go through
+ * /api/poker/*, which alone talks to the AI provider.
+ */
+export function PokerTableAnalyzer({ userId, onOpenHandbook }: PokerTableAnalyzerProps) {
   const supabase = useMemo(() => (userId ? createClient() : null), [userId]);
+  const { prefs, updatePrefs } = usePokerTablePrefs();
 
-  const [players, setPlayers] = useState<PokerPlayer[]>([]);
-  const [seatMap, setSeatMap] = useState<Record<number, string>>({});
-  const [selectedSeat, setSelectedSeat] = useState<number>(1);
-  const [venue, setVenue] = useState<string>("Woodbine");
-  const [searchQuery, setSearchQuery] = useState<string>("");
-  const [newPlayerName, setNewPlayerName] = useState<string>("");
-
-  // Quick Logger state (one-thumb, zero keyboard)
-  const [street, setStreet] = useState<PokerStreet>("preflop");
-  const [position, setPosition] = useState<string>("CO");
-  const [actionTags, setActionTags] = useState<string[]>([]);
-  const [sizing, setSizing] = useState<PokerSizingBucket>("");
-  const [outcomeTag, setOutcomeTag] = useState<string>("");
-  const [showCardPicker, setShowCardPicker] = useState(false);
-  const [selectedCards, setSelectedCards] = useState<string[]>([]);
-  const [pendingRank, setPendingRank] = useState<string | null>(null);
-  const [rawNote, setRawNote] = useState<string>("");
-
+  const [players, setPlayers] = useState<PlayerProfile[]>([]);
   const [loading, setLoading] = useState(true);
+  const [seatMap, setSeatMap] = useState<Record<number, string>>({});
+  const [selectedSeat, setSelectedSeat] = useState(1);
+  const [adviceByPlayer, setAdviceByPlayer] = useState<Record<string, ExploitAdvice | null>>({});
+  const [creating, setCreating] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [feedback, setFeedback] = useState<string | null>(null);
+  const [regenerating, setRegenerating] = useState(false);
+  const [feedback, setFeedback] = useState<Feedback>(null);
+
+  const currentPlayer = players.find((p) => p.id === seatMap[selectedSeat]) ?? null;
+  const currentPlayerId = currentPlayer?.id ?? null;
+  const adviceLoaded = currentPlayerId ? currentPlayerId in adviceByPlayer : true;
 
   useEffect(() => {
     if (!supabase || !userId) return;
-    // State is only set from the async result, never synchronously in the
-    // effect body; `active` drops results after unmount or a user change.
+    // State is set only from the async result; `active` drops stale results.
     let active = true;
     void supabase
       .from("poker_players")
@@ -59,7 +58,8 @@ export function PokerTableAnalyzer({ userId }: PokerTableAnalyzerProps) {
       .order("updated_at", { ascending: false })
       .then(({ data, error }) => {
         if (!active) return;
-        if (!error && data) setPlayers(data as PokerPlayer[]);
+        if (!error && data) setPlayers(data as PlayerProfile[]);
+        if (error) setFeedback({ tone: "error", text: "读取玩家档案失败，请确认已执行 003/004 迁移。" });
         setLoading(false);
       });
     return () => {
@@ -67,109 +67,101 @@ export function PokerTableAnalyzer({ userId }: PokerTableAnalyzerProps) {
     };
   }, [supabase, userId]);
 
-  const currentPlayerId = seatMap[selectedSeat] ?? null;
-  const currentPlayer = players.find((p) => p.id === currentPlayerId) ?? null;
+  useEffect(() => {
+    if (!supabase || !currentPlayerId || adviceLoaded) return;
+    let active = true;
+    void supabase
+      .from("poker_exploit_advice")
+      .select("*")
+      .eq("player_id", currentPlayerId)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .then(({ data }) => {
+        if (!active) return;
+        // A missing table (004 not applied) just means no advice history yet.
+        const latest = (data?.[0] as ExploitAdvice | undefined) ?? null;
+        setAdviceByPlayer((prev) => ({ ...prev, [currentPlayerId]: latest }));
+      });
+    return () => {
+      active = false;
+    };
+  }, [supabase, currentPlayerId, adviceLoaded]);
 
-  const filteredPlayers = players.filter((p) => {
-    if (!searchQuery.trim()) return true;
-    const q = searchQuery.toLowerCase();
-    return (
-      p.display_name.toLowerCase().includes(q) ||
-      p.venue.toLowerCase().includes(q) ||
-      p.archetype_tag.toLowerCase().includes(q)
-    );
-  });
-
-  const toggleActionTag = (tag: string) => {
-    setActionTags((prev) =>
-      prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]
-    );
+  const applyResponse = (data: PokerAdviceResponse) => {
+    setPlayers((prev) => prev.map((p) => (p.id === data.player.id ? data.player : p)));
+    setAdviceByPlayer((prev) => ({ ...prev, [data.player.id]: data.advice }));
+    if (data.source === "gemini") {
+      setFeedback({ tone: "ok", text: `已更新 ${data.player.display_name} 的 AI 画像（${data.player.sample_count} 手）。` });
+    } else {
+      const reason = data.error_code ? POKER_AI_ERROR_MESSAGES[data.error_code] : "AI 不可用";
+      setFeedback({ tone: "warn", text: `${reason}，已用规则生成建议（${data.player.sample_count} 手）。` });
+    }
   };
 
-  const handlePickSuit = (suit: string) => {
-    if (!pendingRank) return;
-    const card = `${pendingRank}${suit}`;
-    setSelectedCards((prev) => (prev.length >= 2 ? [card] : [...prev, card]));
-    setPendingRank(null);
+  const callApi = async (path: string, body: unknown): Promise<boolean> => {
+    setFeedback(null);
+    try {
+      const res = await fetch(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const data: unknown = await res.json().catch(() => null);
+      if (!res.ok || !data) {
+        setFeedback({ tone: "error", text: describePokerApiError(data) });
+        return false;
+      }
+      applyResponse(data as PokerAdviceResponse);
+      return true;
+    } catch {
+      setFeedback({ tone: "error", text: "网络错误，请检查连接后重试。" });
+      return false;
+    }
   };
 
-  const handleCreatePlayer = async () => {
-    if (!supabase || !userId || !newPlayerName.trim()) return;
+  const handleCreate = async (alias: string): Promise<boolean> => {
+    if (!supabase || !userId) return false;
+    setCreating(true);
     setFeedback(null);
     const { data, error } = await supabase
       .from("poker_players")
       .insert({
         user_id: userId,
-        venue: venue.trim(),
-        stakes_seen: "2/5/10",
-        display_name: newPlayerName.trim(),
+        venue: prefs.venue.trim(),
+        stakes_seen: prefs.stakesLabel,
+        display_name: alias,
       })
       .select()
       .single();
-
+    setCreating(false);
     if (error || !data) {
-      setFeedback(`创建玩家失败：${error?.message ?? "未知错误"}`);
-      return;
+      setFeedback({ tone: "error", text: "创建玩家失败，请稍后重试。" });
+      return false;
     }
-
-    const created = data as PokerPlayer;
+    const created = data as PlayerProfile;
     setPlayers((prev) => [created, ...prev]);
+    setAdviceByPlayer((prev) => ({ ...prev, [created.id]: null }));
     setSeatMap((prev) => ({ ...prev, [selectedSeat]: created.id }));
-    setNewPlayerName("");
-    setFeedback(`已绑定 ${created.display_name} 到 S${selectedSeat}`);
+    setFeedback({ tone: "ok", text: `已将 ${created.display_name} 绑定到 S${selectedSeat}` });
+    return true;
   };
 
-  const handleSubmitObservation = async () => {
+  const handleSubmit = async (payload: QuickLogPayload): Promise<boolean> => {
     if (!currentPlayer) {
-      setFeedback("请先为当前座位绑定或新建一位玩家。");
-      return;
+      setFeedback({ tone: "error", text: "请先为当前座位绑定或新建一位玩家。" });
+      return false;
     }
     setSubmitting(true);
-    setFeedback(null);
+    const ok = await callApi("/api/poker/analyze", { player_id: currentPlayer.id, ...payload });
+    setSubmitting(false);
+    return ok;
+  };
 
-    try {
-      const res = await fetch("/api/poker/analyze", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          player_id: currentPlayer.id,
-          street,
-          position,
-          action_tags: actionTags,
-          sizing_bucket: sizing,
-          showdown_cards: selectedCards.length > 0 ? selectedCards.join("") : null,
-          outcome_tag: outcomeTag,
-          raw_note: rawNote.trim() || null,
-        }),
-      });
-
-      const data = await res.json();
-      if (!res.ok) {
-        setFeedback(`提交失败：${data.error ?? "未知错误"}`);
-        return;
-      }
-
-      if (data.player) {
-        setPlayers((prev) =>
-          prev.map((p) => (p.id === data.player.id ? (data.player as PokerPlayer) : p))
-        );
-      }
-
-      setActionTags([]);
-      setSizing("");
-      setOutcomeTag("");
-      setSelectedCards([]);
-      setRawNote("");
-      setFeedback(
-        data.ai_skipped
-          ? data.message
-          : `已更新 ${currentPlayer.display_name} 的 AI 画像（样本数：${data.player?.sample_count ?? ""}）`
-      );
-    } catch (err) {
-      setFeedback(`网络错误：${err instanceof Error ? err.message : "请重试"}`);
-    } finally {
-      setSubmitting(false);
-    }
+  const handleRegenerate = async () => {
+    if (!currentPlayer) return;
+    setRegenerating(true);
+    await callApi("/api/poker/advice", { player_id: currentPlayer.id });
+    setRegenerating(false);
   };
 
   if (!userId) {
@@ -177,7 +169,7 @@ export function PokerTableAnalyzer({ userId }: PokerTableAnalyzerProps) {
       <div className="rounded-2xl border border-zinc-200 bg-white p-6 text-center shadow-sm">
         <p className="text-sm font-medium text-zinc-900">请先登录以启用云端牌桌分析器</p>
         <p className="mt-1 text-xs text-zinc-500">
-          登录后可将 Reg 玩家档案与手牌观察同步到 Supabase，并调用 Gemini AI 实时更新剥削策略。
+          登录后玩家画像与手牌记录保存在你的账户中，并由服务器生成针对性打法建议。
         </p>
       </div>
     );
@@ -185,353 +177,72 @@ export function PokerTableAnalyzer({ userId }: PokerTableAnalyzerProps) {
 
   return (
     <div className="space-y-4">
-      {/* Top Seat Selector */}
       <section className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm">
         <div className="flex items-center justify-between gap-2">
-          <div className="text-sm font-semibold text-zinc-900">牌桌座位速选 (2/5/10)</div>
+          <div className="text-sm font-semibold text-zinc-900">
+            牌桌座位速选 · {prefs.stakesLabel}
+            {prefs.straddle && prefs.straddle !== "none" ? " + Straddle" : ""}
+          </div>
           <input
             type="text"
-            value={venue}
-            onChange={(e) => setVenue(e.target.value)}
-            placeholder="场子如 Woodbine"
-            className="w-32 rounded-lg border border-zinc-200 px-2 py-1 text-xs text-zinc-700"
+            value={prefs.venue}
+            maxLength={40}
+            onChange={(e) => updatePrefs({ venue: e.target.value })}
+            placeholder="场馆（可选）"
+            aria-label="场馆（可选，仅保存在本设备）"
+            className="w-28 rounded-lg border border-zinc-200 px-2 py-1 text-xs text-zinc-700"
           />
         </div>
 
-        <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
-          {SEAT_NUMBERS.map((seat) => {
-            const pid = seatMap[seat];
-            const player = players.find((p) => p.id === pid);
-            const meta = COLOR_CODE_META[player?.color_code ?? "gray"];
-            const active = selectedSeat === seat;
-            return (
-              <button
-                key={seat}
-                type="button"
-                onClick={() => setSelectedSeat(seat)}
-                className={`flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition ${
-                  active
-                    ? "border-zinc-900 bg-zinc-900 text-white"
-                    : "border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50"
-                }`}
-              >
-                <span className={`h-2 w-2 rounded-full ${meta.dot}`} />
-                <span>S{seat}</span>
-                {player && (
-                  <span className="max-w-[64px] truncate opacity-85">
-                    {player.display_name}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Active Seat Profile Card */}
-        {currentPlayer ? (
-          <div className="mt-3 rounded-xl border border-zinc-200 bg-zinc-50/80 p-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <span className="text-sm font-semibold text-zinc-900">
-                  S{selectedSeat} · {currentPlayer.display_name}
-                </span>
-                <span
-                  className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${
-                    COLOR_CODE_META[currentPlayer.color_code].badge
-                  }`}
-                >
-                  {currentPlayer.archetype_tag}
-                </span>
-                <span className="text-[11px] text-zinc-500">
-                  {currentPlayer.sample_count} 手样本
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() =>
-                  setSeatMap((prev) => {
-                    const next = { ...prev };
-                    delete next[selectedSeat];
-                    return next;
-                  })
-                }
-                className="text-[11px] text-zinc-500 underline"
-              >
-                换人
-              </button>
-            </div>
-
-            {currentPlayer.drift_warning && (
-              <div className="mt-2 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[11px] font-medium text-amber-900">
-                ⚠️ 打法漂移提示：最新手牌与历史画像存在冲突，建议先降级为待重新验证。
-              </div>
-            )}
-
-            <div className="mt-2 space-y-1 text-xs leading-relaxed text-zinc-700">
-              <p>
-                <span className="font-semibold text-zinc-900">核心漏洞：</span>
-                {currentPlayer.leak_summary || "样本不足，录入代表性手牌后由 AI 生成。"}
-              </p>
-              <p>
-                <span className="font-semibold text-zinc-900">针对对策：</span>
-                {currentPlayer.exploit_summary || "暂保持标准 ABC / 低波动策略。"}
-              </p>
-            </div>
-          </div>
-        ) : (
-          <div className="mt-3 space-y-2 rounded-xl border border-dashed border-zinc-300 bg-zinc-50 p-3">
-            <div className="flex gap-2">
-              <input
-                type="text"
-                value={newPlayerName}
-                onChange={(e) => setNewPlayerName(e.target.value)}
-                placeholder="新建 Reg 绰号（如 白人老头 T）"
-                className="flex-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs"
-              />
-              <button
-                type="button"
-                onClick={handleCreatePlayer}
-                className="rounded-lg bg-zinc-900 px-3 py-1.5 text-xs font-medium text-white"
-              >
-                入座 S{selectedSeat}
-              </button>
-            </div>
-
-            {players.length > 0 && (
-              <div className="space-y-1.5 pt-1">
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="或搜索已有 Reg 档案..."
-                  className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-xs"
-                />
-                <div className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto">
-                  {filteredPlayers.slice(0, 12).map((p) => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() =>
-                        setSeatMap((prev) => ({ ...prev, [selectedSeat]: p.id }))
-                      }
-                      className="flex items-center gap-1 rounded-full border border-zinc-200 bg-white px-2.5 py-1 text-[11px] text-zinc-700 hover:bg-zinc-100"
-                    >
-                      <span
-                        className={`h-1.5 w-1.5 rounded-full ${
-                          COLOR_CODE_META[p.color_code].dot
-                        }`}
-                      />
-                      {p.display_name} ({p.archetype_tag})
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-            {loading && <p className="text-[11px] text-zinc-400">正在读取 Reg 档案…</p>}
-          </div>
-        )}
-      </section>
-
-      {/* One-Thumb Quick Observation Logger */}
-      <section className="space-y-3 rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm">
-        <div className="text-sm font-semibold text-zinc-900">
-          快速录入代表性手牌（免键盘点选）
-        </div>
-
-        {/* Street */}
-        <div className="space-y-1">
-          <div className="text-[11px] font-medium text-zinc-500">① 街数</div>
-          <div className="grid grid-cols-4 gap-1.5">
-            {POKER_STREETS.map((s) => (
-              <button
-                key={s.value}
-                type="button"
-                onClick={() => setStreet(s.value)}
-                className={`rounded-xl border py-2 text-xs font-medium ${
-                  street === s.value
-                    ? "border-zinc-900 bg-zinc-900 text-white"
-                    : "border-zinc-200 bg-zinc-50 text-zinc-700"
-                }`}
-              >
-                {s.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Position */}
-        <div className="space-y-1">
-          <div className="text-[11px] font-medium text-zinc-500">② 位置</div>
-          <div className="flex flex-wrap gap-1.5">
-            {POKER_POSITIONS.map((pos) => (
-              <button
-                key={pos}
-                type="button"
-                onClick={() => setPosition(pos)}
-                className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
-                  position === pos
-                    ? "border-zinc-900 bg-zinc-900 text-white"
-                    : "border-zinc-200 bg-zinc-50 text-zinc-700"
-                }`}
-              >
-                {pos}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Action Tags */}
-        <div className="space-y-1">
-          <div className="text-[11px] font-medium text-zinc-500">③ 动作标签（可多选）</div>
-          <div className="flex flex-wrap gap-1.5">
-            {POKER_ACTION_TAGS.map((tag) => {
-              const active = actionTags.includes(tag);
-              return (
-                <button
-                  key={tag}
-                  type="button"
-                  onClick={() => toggleActionTag(tag)}
-                  className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
-                    active
-                      ? "border-emerald-600 bg-emerald-600 text-white"
-                      : "border-zinc-200 bg-zinc-50 text-zinc-700"
-                  }`}
-                >
-                  {tag}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Sizing Bucket */}
-        <div className="space-y-1">
-          <div className="text-[11px] font-medium text-zinc-500">④ 尺度感觉</div>
-          <div className="flex flex-wrap gap-1.5">
-            {POKER_SIZING_BUCKETS.map((b) => (
-              <button
-                key={b.value}
-                type="button"
-                onClick={() => setSizing(sizing === b.value ? "" : b.value)}
-                className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
-                  sizing === b.value
-                    ? "border-sky-600 bg-sky-600 text-white"
-                    : "border-zinc-200 bg-zinc-50 text-zinc-700"
-                }`}
-              >
-                {b.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Outcome */}
-        <div className="space-y-1">
-          <div className="text-[11px] font-medium text-zinc-500">⑤ 结果/亮牌特征</div>
-          <div className="flex flex-wrap gap-1.5">
-            {POKER_OUTCOME_TAGS.map((tag) => (
-              <button
-                key={tag}
-                type="button"
-                onClick={() => setOutcomeTag(outcomeTag === tag ? "" : tag)}
-                className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
-                  outcomeTag === tag
-                    ? "border-rose-600 bg-rose-600 text-white"
-                    : "border-zinc-200 bg-zinc-50 text-zinc-700"
-                }`}
-              >
-                {tag}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Custom Poker Card Keypad */}
-        <div className="space-y-2 rounded-xl border border-zinc-200 bg-zinc-50 p-3">
-          <div className="flex items-center justify-between">
-            <button
-              type="button"
-              onClick={() => setShowCardPicker((v) => !v)}
-              className="text-xs font-medium text-zinc-800"
-            >
-              🃏 扑克牌快捷点选 {selectedCards.length > 0 ? `(${selectedCards.join(" ")})` : ""}
-            </button>
-            {selectedCards.length > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedCards([]);
-                  setPendingRank(null);
-                }}
-                className="text-[11px] text-zinc-500 underline"
-              >
-                清空
-              </button>
-            )}
-          </div>
-
-          {showCardPicker && (
-            <div className="space-y-1.5">
-              <div className="grid grid-cols-7 gap-1">
-                {POKER_RANKS.map((r) => (
-                  <button
-                    key={r}
-                    type="button"
-                    onClick={() => setPendingRank(r)}
-                    className={`rounded border py-1 text-xs font-semibold ${
-                      pendingRank === r
-                        ? "border-zinc-900 bg-zinc-900 text-white"
-                        : "border-zinc-200 bg-white text-zinc-800"
-                    }`}
-                  >
-                    {r}
-                  </button>
-                ))}
-              </div>
-              <div className="grid grid-cols-4 gap-1.5">
-                {POKER_SUITS.map((suit) => (
-                  <button
-                    key={suit}
-                    type="button"
-                    disabled={!pendingRank}
-                    onClick={() => handlePickSuit(suit)}
-                    className={`rounded border py-1.5 text-sm font-semibold disabled:opacity-40 ${
-                      suit === "♥" || suit === "♦"
-                        ? "border-rose-200 bg-white text-rose-600"
-                        : "border-zinc-200 bg-white text-zinc-900"
-                    }`}
-                  >
-                    {suit}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-
-        <input
-          type="text"
-          value={rawNote}
-          onChange={(e) => setRawNote(e.target.value)}
-          placeholder="可选语音/文字备注（如：河牌掉A突然领打半池）"
-          className="w-full rounded-xl border border-zinc-200 px-3 py-2 text-xs text-zinc-800"
+        <SeatChips
+          seatMap={seatMap}
+          players={players}
+          selectedSeat={selectedSeat}
+          onSelect={setSelectedSeat}
         />
 
-        <button
-          type="button"
-          disabled={submitting || !currentPlayer}
-          onClick={handleSubmitObservation}
-          className="w-full rounded-xl bg-zinc-900 py-3 text-sm font-semibold text-white transition hover:bg-zinc-800 disabled:opacity-50"
-        >
-          {submitting ? "正在提交并更新 AI 画像…" : "⚡ 提交并更新 AI 画像"}
-        </button>
-
-        {feedback && (
-          <p className="rounded-lg bg-zinc-100 px-3 py-2 text-xs text-zinc-700">
-            {feedback}
-          </p>
+        {currentPlayer ? (
+          <PlayerProfileCard
+            seat={selectedSeat}
+            player={currentPlayer}
+            advice={adviceByPlayer[currentPlayer.id] ?? null}
+            regenerating={regenerating}
+            onRegenerate={handleRegenerate}
+            onUnseat={() =>
+              setSeatMap((prev) => {
+                const next = { ...prev };
+                delete next[selectedSeat];
+                return next;
+              })
+            }
+            onOpenHandbook={onOpenHandbook ? () => onOpenHandbook("opponents") : undefined}
+          />
+        ) : (
+          <SeatAssignPanel
+            seat={selectedSeat}
+            players={players}
+            loading={loading}
+            creating={creating}
+            onCreate={handleCreate}
+            onAssign={(playerId) => setSeatMap((prev) => ({ ...prev, [selectedSeat]: playerId }))}
+          />
         )}
       </section>
+
+      <QuickLogger
+        stakesLabel={prefs.stakesLabel}
+        straddle={prefs.straddle}
+        onTableChange={updatePrefs}
+        canSubmit={currentPlayer !== null}
+        submitting={submitting}
+        onSubmit={handleSubmit}
+      />
+
+      {feedback && (
+        <p role="status" className={`rounded-lg px-3 py-2 text-xs ${FEEDBACK_STYLES[feedback.tone]}`}>
+          {feedback.text}
+        </p>
+      )}
     </div>
   );
 }

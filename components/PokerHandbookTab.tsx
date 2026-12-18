@@ -3,8 +3,15 @@
 import { useState } from "react";
 import { POKER_HANDBOOK_SECTIONS } from "@/lib/poker/handbookData";
 
-export function PokerHandbookTab() {
-  const [selectedTag, setSelectedTag] = useState<string>("ALL");
+interface PokerHandbookTabProps {
+  /** Section id to open filtered to, e.g. from a player profile card. */
+  focusSectionId?: string | null;
+}
+
+export function PokerHandbookTab({ focusSectionId = null }: PokerHandbookTabProps) {
+  const [selectedTag, setSelectedTag] = useState<string>(
+    () => POKER_HANDBOOK_SECTIONS.find((s) => s.id === focusSectionId)?.tag ?? "ALL",
+  );
 
   const tags = ["ALL", ...POKER_HANDBOOK_SECTIONS.map((s) => s.tag)];
   const visibleSections =
@@ -38,6 +45,7 @@ export function PokerHandbookTab() {
         {visibleSections.map((section) => (
           <section
             key={section.id}
+            id={`handbook-${section.id}`}
             className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm"
           >
             <div className="flex items-center justify-between gap-2">

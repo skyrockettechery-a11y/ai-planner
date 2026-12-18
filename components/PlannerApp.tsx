@@ -65,6 +65,7 @@ export function PlannerApp({ devSupabaseDiagnostic = null }: PlannerAppProps) {
   // remounts the Calendar card so it re-checks its connection status.
   const [calendarCardEpoch, setCalendarCardEpoch] = useState(0);
   const [activeModule, setActiveModule] = useState<"tasks" | "poker" | "handbook">("tasks");
+  const [handbookFocus, setHandbookFocus] = useState<string | null>(null);
 
   const ready = hydrated && !authLoading && !authCompleting;
   useCloudSync(user?.id, ready && Boolean(user));
@@ -167,7 +168,10 @@ export function PlannerApp({ devSupabaseDiagnostic = null }: PlannerAppProps) {
         </button>
         <button
           type="button"
-          onClick={() => setActiveModule("handbook")}
+          onClick={() => {
+            setHandbookFocus(null);
+            setActiveModule("handbook");
+          }}
           className={`rounded-xl py-2 text-xs font-semibold transition ${
             activeModule === "handbook"
               ? "bg-white text-zinc-900 shadow-sm"
@@ -178,11 +182,22 @@ export function PlannerApp({ devSupabaseDiagnostic = null }: PlannerAppProps) {
         </button>
       </nav>
 
-      {activeModule === "poker" && (
-        <PokerTableAnalyzer userId={user?.id ?? null} />
-      )}
+      {/* Kept mounted while hidden so the seat map survives tab switches;
+          keyed by user so another account never sees stale players. */}
+      <div hidden={activeModule !== "poker"}>
+        <PokerTableAnalyzer
+          key={user?.id ?? "signed-out"}
+          userId={user?.id ?? null}
+          onOpenHandbook={(sectionId) => {
+            setHandbookFocus(sectionId);
+            setActiveModule("handbook");
+          }}
+        />
+      </div>
 
-      {activeModule === "handbook" && <PokerHandbookTab />}
+      {activeModule === "handbook" && (
+        <PokerHandbookTab key={handbookFocus ?? "all"} focusSectionId={handbookFocus} />
+      )}
 
       {activeModule === "tasks" && (
         <>
