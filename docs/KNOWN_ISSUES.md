@@ -155,6 +155,38 @@ Documented problems, causes, and workarounds encountered during development and 
 
 ---
 
+## Poker Module (Mission 13)
+
+### Advice falls back to rules
+
+**Symptom:** The profile card shows "规则兜底" with a reason (未配置 / 超时 / 额度用完 / …) instead of "AI · Gemini".
+
+**Cause:** `GEMINI_API_KEY` not set in that environment, a timeout (default 8 s), free-tier quota, an invalid key, a safety block, or model output that failed validation.
+
+**Workaround:** Set the `GEMINI_*` variables (see [DEPLOYMENT_GUIDE.md](./DEPLOYMENT_GUIDE.md#poker-module-setup-mission-13)) or retry with 重新分析. The server log line `{"scope":"poker-ai",…}` names the error code (never the key or prompt).
+
+**Status:** By design — a saved hand always returns usable advice.
+
+### "数据库操作失败" right after upgrading
+
+**Cause:** Migration 004 not yet run, so new columns/tables are missing.
+
+**Workaround:** Run `supabase/migrations/004_poker_profiles_advice.sql` (after 003).
+
+### Legacy rows and the 004 constraints
+
+The appearance-tag and note-length checks are added `NOT VALID`, so old rows stay readable. Updating a player through the API clears legacy appearance tags; an over-long legacy note blocks only direct edits of that row.
+
+### AI output is not deterministic
+
+The same hands can produce slightly different wording or, near a threshold, a different color. Rules are deterministic; AI output is validated but not reproducible.
+
+### `poker_sessions` / `poker_session_seats` unused
+
+Created by migration 003 but not used by the UI yet; the seat map lives in memory and resets on reload.
+
+---
+
 ## Reporting New Issues
 
 When documenting a new issue, include:

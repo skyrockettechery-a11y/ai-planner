@@ -19,12 +19,13 @@ Missions are small, complete milestones. Each mission ships working software on 
 | 09 | Documentation Archive | `docs/` archive, README links |
 | 10 | Documentation Knowledge Base | DECISIONS, UX_PRINCIPLES, AI onboarding guide |
 | 11 | Google Calendar Phase 1 | Separate Google OAuth (`calendar.freebusy`), encrypted server-side token, busy-period view (PR #1, merged) |
+| 12 | Smart Daily Scheduling (Calendar P2A) | Today's Plan top 3 → suggested time blocks around busy times; manual adjustments; manual "Add to Google Calendar" links (PR #3, merged). See [MISSION_12.md](../MISSION_12.md) |
 
-## In Review
+## In Progress
 
 | Mission | Name | Summary |
 |---------|------|---------|
-| 12 | Smart Daily Scheduling (Calendar P2A) | Today's Plan top 3 → suggested time blocks around primary-calendar busy times; manual adjustments with live conflict warnings; manual "Add to Google Calendar" links. No write-back, no new scope, nothing persisted. See [MISSION_12.md](../MISSION_12.md) |
+| 13 | Poker Player Profiles & Exploit Advice | Behavior-only opponent profiles, one-thumb hand logger, structured advice from server-side Gemini with rule fallback, handbook. See [MISSION_13.md](../MISSION_13.md) |
 
 ---
 
@@ -43,6 +44,7 @@ Priority order is indicative — the human sets direction before each mission.
 | **Calendar Phase 2B** | Opt-in automated event write-back for scheduled blocks (needs a broader OAuth scope and explicit owner approval; not started) |
 | **Calendar follow-ups** | Multiple calendars in availability, multi-day scheduling, saved working-hours preferences |
 | **Weekly review** | Reflect on completion patterns and plan the week ahead |
+| **Poker follow-ups** | Use `poker_sessions` for buy-in/cash-out and session length (stop-loss), advice history view, per-user AI rate limiting |
 
 ---
 

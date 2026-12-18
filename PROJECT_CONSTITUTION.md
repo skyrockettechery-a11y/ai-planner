@@ -49,8 +49,9 @@ The MVP exclusions above have been lifted by explicit owner approval, one bounde
 - **Login** — Supabase Auth (email magic link; Supabase Google sign-in button) since Mission 07
 - **Database** — Supabase PostgreSQL (`tasks`, `user_preferences`) with Row Level Security since Mission 07
 - **Google Calendar integration** — Phase 1 (read-only free/busy availability) approved in Mission 11
+- **Real LLM API (Gemini)** — approved in Mission 13 for the poker player-profile module only, through a server-side proxy with a rule-based fallback
 
-The app still works without sign-in via localStorage. AI Planner remains the source of truth for tasks; Google Calendar is an external availability source only. Still excluded unless a mission scopes them: real OpenAI/LLM API, notifications, native mobile app, writing to Google Calendar.
+The app still works without sign-in via localStorage. AI Planner remains the source of truth for tasks; Google Calendar is an external availability source only. Still excluded unless a mission scopes them: real OpenAI/LLM API outside the poker module, notifications, native mobile app, writing to Google Calendar.
 
 ## UI Principle
 Minimal, calm, fast, and practical. Avoid visual complexity.

@@ -28,11 +28,15 @@ How AI Planner is deployed and configured for production.
 ## Local Development
 
 ```bash
-npm install
+npm ci        # or npm install; recreates node_modules from package-lock.json
 npm run dev
 ```
 
 Open http://localhost:3000.
+
+All environment keys are listed with placeholders in [`.env.example`](../.env.example); copy it to `.env.local` and fill in only what you need.
+
+Generated folders are never committed (see `.gitignore`): `node_modules/` (dependencies — rebuild with `npm ci`), `.next/` (build and dev output — rebuild with `npm run build` or `npm run dev`; safe to delete). `.git/` is Git's own database; never edit it by hand.
 
 ### Optional: local cloud sync
 
@@ -75,6 +79,15 @@ supabase/migrations/002_google_calendar_connections.sql
 ```
 
 This creates `public.google_calendar_connections` (RLS on, no policies, browser roles revoked).
+
+For the poker module (Mission 13), run in order:
+
+```
+supabase/migrations/003_poker_analyzer.sql
+supabase/migrations/004_poker_profiles_advice.sql
+```
+
+003 creates `poker_players`, `poker_sessions`, `poker_session_seats` and `poker_hand_observations`; 004 adds profile/stats columns, table-context columns and the `poker_exploit_advice` history table, all with owner-only RLS. Both are idempotent — re-running is safe, and 004 works whether or not 003 was already applied.
 
 ### 3. Configure Auth
 
@@ -130,6 +143,24 @@ Add them to `.env.local` locally and to Vercel (Production; Preview if used). Ke
 If the card says "not configured", the server log line `[google-calendar/status] Not configured:` lists which variables are missing or malformed (names only).
 
 After setup, run the real-credential acceptance checklist in [MISSION_11.md](../MISSION_11.md#manual-acceptance-tests-sam-real-credentials), preferably on localhost first.
+
+---
+
+## Poker Module Setup (Mission 13)
+
+Optional. Without it the Poker tab still works with rule-based advice once migrations 003 and 004 are applied.
+
+### Environment variables (server-only — never prefix with `NEXT_PUBLIC_`)
+
+```env
+GEMINI_API_KEY=                 # Google AI Studio API key
+GEMINI_MODEL=gemini-2.5-flash   # optional
+GEMINI_TIMEOUT_MS=8000          # optional, 2000–20000
+```
+
+Add them to `.env.local` locally and to Vercel (Production; Preview if used), then redeploy. Keep the real key in the team password manager — never in the repo, docs, PRs or chat. The key is read only by `lib/poker/gemini/config.ts` and sent to Google in a request header.
+
+To check: record a hand in the Poker tab. The profile card shows "AI · Gemini" when the call succeeded, or "规则兜底" with the reason.
 
 ---
 
