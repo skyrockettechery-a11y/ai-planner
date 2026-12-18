@@ -12,6 +12,8 @@ import { DoingNowSection } from "@/components/DoingNowSection";
 import { ImportLocalBanner } from "@/components/ImportLocalBanner";
 import { SmartDailySchedule } from "@/components/SmartDailySchedule";
 import { TaskForm } from "@/components/TaskForm";
+import { PokerHandbookTab } from "@/components/PokerHandbookTab";
+import { PokerTableAnalyzer } from "@/components/PokerTableAnalyzer";
 import { TodaysPlan } from "@/components/TodaysPlan";
 import { useAuth } from "@/hooks/useAuth";
 import { useCloudSync } from "@/hooks/useCloudSync";
@@ -62,6 +64,10 @@ export function PlannerApp({ devSupabaseDiagnostic = null }: PlannerAppProps) {
   // Bumped when the schedule finds Google Calendar access revoked, which
   // remounts the Calendar card so it re-checks its connection status.
   const [calendarCardEpoch, setCalendarCardEpoch] = useState(0);
+  const [activeModule, setActiveModule] = useState<"tasks" | "poker" | "handbook">("tasks");
+  const [handbookFocus, setHandbookFocus] = useState<string | null>(null);
+  // Mounted on first visit only, so task-only sessions never query poker tables.
+  const [pokerVisited, setPokerVisited] = useState(false);
 
   const ready = hydrated && !authLoading && !authCompleting;
   useCloudSync(user?.id, ready && Boolean(user));
@@ -139,6 +145,71 @@ export function PlannerApp({ devSupabaseDiagnostic = null }: PlannerAppProps) {
         />
       </header>
 
+      <nav className="grid grid-cols-3 gap-1.5 rounded-2xl border border-zinc-200 bg-zinc-100 p-1">
+        <button
+          type="button"
+          onClick={() => setActiveModule("tasks")}
+          className={`rounded-xl py-2 text-xs font-semibold transition ${
+            activeModule === "tasks"
+              ? "bg-white text-zinc-900 shadow-sm"
+              : "text-zinc-600 hover:text-zinc-900"
+          }`}
+        >
+          Tasks 日程
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setPokerVisited(true);
+            setActiveModule("poker");
+          }}
+          className={`rounded-xl py-2 text-xs font-semibold transition ${
+            activeModule === "poker"
+              ? "bg-white text-zinc-900 shadow-sm"
+              : "text-zinc-600 hover:text-zinc-900"
+          }`}
+        >
+          Poker 分析器
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setHandbookFocus(null);
+            setActiveModule("handbook");
+          }}
+          className={`rounded-xl py-2 text-xs font-semibold transition ${
+            activeModule === "handbook"
+              ? "bg-white text-zinc-900 shadow-sm"
+              : "text-zinc-600 hover:text-zinc-900"
+          }`}
+        >
+          打法手册
+        </button>
+      </nav>
+
+      {/* Mounted on first visit, then kept while hidden so the seat map
+          survives tab switches; keyed by user so another account never sees
+          stale players. */}
+      {pokerVisited && (
+        <div hidden={activeModule !== "poker"}>
+          <PokerTableAnalyzer
+            key={user?.id ?? "signed-out"}
+            userId={user?.id ?? null}
+            onOpenHandbook={(sectionId) => {
+              setHandbookFocus(sectionId);
+              setActiveModule("handbook");
+            }}
+          />
+        </div>
+      )}
+
+      {activeModule === "handbook" && (
+        <PokerHandbookTab key={handbookFocus ?? "all"} focusSectionId={handbookFocus} />
+      )}
+
+      {activeModule === "tasks" && (
+        <>
+
       <TaskForm onAdd={addTask} />
 
       {showImportBanner && (
@@ -197,6 +268,8 @@ export function PlannerApp({ devSupabaseDiagnostic = null }: PlannerAppProps) {
         onDelete={handleDelete}
         onQuadrantChange={setQuadrant}
       />
+        </>
+      )}
     </div>
   );
 }

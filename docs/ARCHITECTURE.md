@@ -1,6 +1,6 @@
 # Architecture
 
-High-level technical overview of AI Planner as of Mission 11 (Google Calendar Phase 1).
+High-level technical overview of AI Planner as of Mission 13 (Poker player profiles and exploit advice).
 
 ---
 
@@ -16,6 +16,7 @@ High-level technical overview of AI Planner as of Mission 11 (Google Calendar Ph
 | Database | Supabase Postgres |
 | Client persistence | localStorage (anonymous / fallback) |
 | External availability | Google Calendar FreeBusy API (Mission 11, read-only) |
+| LLM (poker module only) | Google Gemini `generateContent`, server-side proxy (Mission 13) |
 
 ---
 
@@ -25,12 +26,15 @@ High-level technical overview of AI Planner as of Mission 11 (Google Calendar Ph
 app/                    Next.js routes, layout, global styles
   auth/callback/        OAuth / magic-link callback handler
   api/google-calendar/  Calendar OAuth + free/busy route handlers (server-only)
+  api/poker/            Poker analyze/advice route handlers (server-only Gemini proxy)
 components/             UI components (PlannerApp, forms, sections)
+  poker/                Poker analyzer pieces (seat picker, logger, profile card)
 hooks/                  useAuth, useTasks, useCloudSync, useDoingNow, …
 lib/                    Business logic, stores, Supabase clients
   auth/                 Auth helpers, URL cleanup, error mapping
   supabase/             Client, server, middleware, tasks, preferences, admin (secret key, server-only)
   googleCalendar/       Server-only Google OAuth, token crypto, FreeBusy, connection store
+  poker/                Poker stats, validation, handbook, advice (schema/prompt/rules), Gemini client + server config
 types/                  Task, view mode, plan preference types
 supabase/migrations/    SQL schema (run manually in Supabase Dashboard)
 docs/                   Documentation archive (Mission 09)
@@ -51,6 +55,8 @@ After Mission 08, the home screen renders top to bottom:
 6a. **Calendar availability** — signed-in users only (Mission 11)
 7. **Active Tasks** — quadrant or list view
 8. **Completed Tasks** — collapsible completed section
+
+A tab switch at the top (Mission 13) selects **Tasks 日程** (the layout above), **Poker 分析器** or **打法手册**. The poker analyzer mounts on first visit and then stays mounted while hidden, so the seat map survives tab switches; it is keyed by user id.
 
 ---
 
@@ -141,7 +147,18 @@ useAuth → user state in PlannerApp
 
 RLS enabled with **no policies**; privileges revoked from `anon` and `authenticated`. Only server routes read/write it via the Supabase admin client (Secret API key `sb_secret_...`).
 
-Schema and RLS policies: `supabase/migrations/001_cloud_sync.sql`, `supabase/migrations/002_google_calendar_connections.sql`
+### Poker module (`poker_*`, Mission 13)
+
+| Table | Purpose |
+|-------|---------|
+| `poker_players` | One row per opponent alias: current profile snapshot (archetype, color, leak/exploit summary, drift warning), `sample_count`, aggregated `stats` (jsonb), `confidence`, `last_advice_source`, `last_analyzed_at` |
+| `poker_hand_observations` | One row per recorded hand: street, position, action tags, sizing, board texture, pot type, multiway, stakes label, straddle, showdown cards, outcome, optional `raw_note` (≤140 chars) |
+| `poker_exploit_advice` | Append-only advice history: source (`gemini`/`rules`), model, prompt version, structured advice (jsonb), error code |
+| `poker_sessions`, `poker_session_seats` | Created by 003; not used by the UI yet |
+
+All have owner-only RLS (`auth.uid() = user_id`). Behavior-only: `display_name` is an alias, `appearance_tags` must stay empty (CHECK in 004), `raw_note` never leaves the database.
+
+Schema and RLS policies: `supabase/migrations/001_cloud_sync.sql`, `supabase/migrations/002_google_calendar_connections.sql`, `supabase/migrations/003_poker_analyzer.sql`, `supabase/migrations/004_poker_profiles_advice.sql`
 
 ---
 
@@ -171,9 +188,30 @@ Route handlers (server)
 
 ---
 
+## Poker Player Profiles & Exploit Advice (Mission 13)
+
+```
+PokerTableAnalyzer ──POST /api/poker/analyze {observation}──► validate ─► insert observation
+                   ──POST /api/poker/advice  {player_id}────►            │
+                                                                         ▼
+                              recount samples ─► aggregate stats (lib/poker/stats.ts)
+                                                                         │
+                         Gemini (lib/poker/gemini/client.ts) ──fail──► rules (lib/poker/advice/rules.ts)
+                                                                         │
+                              append poker_exploit_advice ─► update poker_players snapshot
+```
+
+- **Server-only proxy.** The browser never sees the key or calls Google. `lib/poker/gemini/config.ts` (`server-only`) reads `GEMINI_*`; the client sends the key in the `x-goog-api-key` header, never the URL.
+- **Contract.** `responseMimeType: application/json` + `responseSchema`; output re-validated by `lib/poker/advice/schema.ts` (enums, length caps, ≤4 lines per group). Timeout via `AbortController` (default 8 s); one retry for 429/5xx/network only.
+- **Fallback.** Not configured, timeout, rate limit, auth error, safety block or invalid output → rule-based advice from aggregated stats, returned with HTTP 200, `source: "rules"` and an `error_code`. A transient AI failure keeps an existing AI-built snapshot (stats and counts still update).
+- **Redaction.** The prompt is built from a whitelist of table-behavior fields (`lib/poker/advice/prompt.ts`); alias, venue, notes, appearance and ids are never sent. Logs (`lib/poker/log.ts`) carry only route, request id, source, error code, HTTP status and latency.
+- **Errors.** `401 unauthenticated`, `400 invalid_input`, `404 player_not_found`, `503 not_configured`, `500 db_error` (generic message; the server logs the Postgres code only). The UI maps codes to fixed copy (`lib/poker/messages.ts`).
+
+---
+
 ## Rule-Based "AI" Logic
 
-No external LLM is used. Placeholder intelligence lives in:
+The task planner uses no external LLM (Gemini is scoped to the poker module above). Placeholder intelligence lives in:
 
 | Module | Purpose |
 |--------|---------|
@@ -205,7 +243,17 @@ Without these, the app runs in local-only mode. Config is read via `lib/supabase
 
 If any required Calendar variable is missing or malformed, the Calendar card reports "not configured", the server log names the variable (not its value), and the rest of the app is unaffected.
 
-**Never commit secrets.** Anon key is public by design; Supabase secret keys, Google client secrets and the encryption key must not appear in the repo, docs or PRs.
+**Gemini (server-only, Mission 13)** — never prefix with `NEXT_PUBLIC_`:
+
+| Variable | Required | Purpose |
+|----------|----------|---------|
+| `GEMINI_API_KEY` | For AI advice | Gemini API key; without it poker advice is rule-based (`error_code: not_configured`) |
+| `GEMINI_MODEL` | Optional | Model id, default `gemini-2.5-flash` |
+| `GEMINI_TIMEOUT_MS` | Optional | Request timeout, clamped to 2000–20000 ms, default 8000 |
+
+All keys are listed with placeholders in `.env.example`.
+
+**Never commit secrets.** Anon key is public by design; Supabase secret keys, Google client secrets, the encryption key and the Gemini API key must not appear in the repo, docs or PRs.
 
 ---
 
@@ -216,6 +264,8 @@ If any required Calendar variable is missing or malformed, the Calendar card rep
 - **Google tokens** — refresh tokens encrypted at rest; access tokens never persisted; nothing token-related is returned to the client
 - **No admin API** — no cross-user data access in the app (the secret-key admin client is used only for the current user's Calendar row)
 - **Session cookies** managed by `@supabase/ssr` middleware pattern
+- **Gemini** — key read only in `server-only` config and sent as a request header; prompts carry whitelisted table behavior only; upstream error text is never returned to the browser or logged; `tests/poker-scope.test.ts` guards that client code never references Gemini
+- **Poker RLS** — owner-only policies on all `poker_*` tables
 
 ---
 

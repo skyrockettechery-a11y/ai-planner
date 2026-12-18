@@ -265,6 +265,8 @@ Each entry follows the same structure:
 
 **Possible future evolution:** Dedicated mission for LLM integration; likely hybrid (rules for fast path, LLM for ambiguous cases).
 
+**Update (Mission 13):** Gemini is approved for the poker player-profile module only, behind a server proxy with a rule-based fallback (see *Gemini via server proxy for poker advice* below). Task classification and Today's Plan remain rule-based.
+
 ---
 
 ## Integrations
@@ -341,6 +343,43 @@ Each entry follows the same structure:
 **Alternative considered:** Supabase's token-hash link (`verifyOtp`) doesn't need a verifier, so it also works when the link opens in a different browser or an email app's in-app browser. `/auth/callback` **already** handles `?token_hash=…&type=…`, so switching needs only an email-template change in the Supabase dashboard, e.g. `{{ .RedirectTo }}?token_hash={{ .TokenHash }}&type=email` (valid now that `RedirectTo` carries no query string). Not done: it changes production email templates and needs owner approval.
 
 **Trade-offs:** PKCE keeps the cross-device protection (a leaked link can't be used in another browser); the token-hash flow is more forgiving for users who open links on another device.
+
+---
+
+### Gemini via server proxy for poker advice, rules as fallback (Mission 13)
+
+**Decision:** The poker module calls Google Gemini only from `/api/poker/*` route handlers. The key lives in a `server-only` config, is sent in the `x-goog-api-key` header, and never reaches the browser. Every AI failure falls back to deterministic rule-based advice with an explicit error code.
+
+**Context:** The owner chose Gemini for opponent profiling and exploit advice. The reference implementation put the key in the request URL and echoed upstream error text to the client.
+
+**Reasoning:**
+- A proxy keeps the key out of client bundles, browser history and URLs (which end up in logs)
+- `responseSchema` plus server-side validation turns free-form model output into a typed contract
+- A saved hand should always come back with usable advice; rules make the feature work with no key at all and keep CI secret-free
+- Error codes instead of upstream text avoid leaking provider details and keep UI copy stable
+
+**Trade-offs:**
+- Rule-based advice is generic compared with the model's
+- Free-tier quotas or outages degrade to rules silently except for the badge and message
+
+**Possible future evolution:** Per-user rate limiting or caching if quota becomes an issue; streaming is not needed for short JSON.
+
+---
+
+### Behavior-only player profiles (Mission 13)
+
+**Decision:** Poker profiles store table behavior only: positions, actions, sizing, board texture, pot type, sample size and advice. Players are identified by a self-chosen alias; appearance tags must stay empty; free-text notes are capped at 140 characters and never sent to the AI provider.
+
+**Context:** Opponents at a live table are real people who have not consented to being profiled. The reference package included appearance tags and free-text notes in the AI prompt.
+
+**Reasoning:**
+- Behavior is all the strategy needs; identity and appearance add privacy risk without strategic value
+- Building the prompt from a whitelist makes redaction structural rather than best-effort scrubbing
+- Keeping 003 verbatim and constraining in 004 stays compatible with databases that already ran 003
+
+**Trade-offs:**
+- Users must recognise players by alias and seat, not by description
+- Notes are not available to the model as context
 
 ---
 

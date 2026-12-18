@@ -1,8 +1,8 @@
 # Project Status
 
-**Last updated:** November 2026  
+**Last updated:** December 2026  
 **Production URL:** https://ai-planner-taupe.vercel.app  
-**Current milestone:** Mission 12 (Smart Daily Scheduling, Calendar P2A) — Draft PR in review on `claude/p2a-smart-daily-scheduling-handoff`
+**Current milestone:** Mission 13 (Poker player profiles and exploit advice) — in progress on `claude/mission-13-poker-player-profiles`
 
 ---
 
@@ -27,7 +27,8 @@ AI Planner is a deployed, cross-device task planning app built with Next.js and 
 | Email magic link auth | ✅ Complete | Primary auth method in production |
 | Quick capture layout | ✅ Complete | Add Task at top (Mission 08) |
 | Google Calendar availability | ✅ Merged | Phase 1: connect + free/busy view of the primary calendar (Mission 11, PR #1); server env vars (incl. `SUPABASE_SECRET_KEY`) must be set per environment |
-| Smart Daily Schedule | 🟡 In review | Calendar P2A (Mission 12): suggested time blocks for Today's Plan around busy times, manual adjustments, manual "Add to Google Calendar" links; drafts are in-memory only |
+| Smart Daily Schedule | ✅ Merged | Calendar P2A (Mission 12, PR #3): suggested time blocks for Today's Plan around busy times, manual adjustments, manual "Add to Google Calendar" links; drafts are in-memory only |
+| Poker player profiles & advice | 🟡 In progress | Mission 13: seat map, behavior-only opponent profiles, structured exploit advice via server-side Gemini with rule fallback, handbook; needs migrations 003 + 004 and optional `GEMINI_*` env vars |
 
 ---
 
@@ -65,7 +66,16 @@ Local machines are development environments only — not the project source of t
 
 ---
 
-## Mission 12 — Smart Daily Scheduling, Calendar P2A (approved, in review)
+## Mission 13 — Poker Player Profiles & Exploit Advice (in progress)
+
+Adds a poker module beside the task planner (tab switch): record opponents' table behavior with one thumb, keep a behavior-only profile per alias, and get structured exploit advice (preflop / postflop / sizing / avoid). Gemini runs only behind `/api/poker/*`; without a key, or when it fails, advice comes from rules with an explicit reason. See [MISSION_13.md](../MISSION_13.md).
+
+- Owner setup still needed: run `003_poker_analyzer.sql` and `004_poker_profiles_advice.sql` in Supabase; optionally set `GEMINI_API_KEY` (server-only) locally and in Vercel
+- Automated tests cover the Gemini client (headers, timeouts, retries, error codes), advice validation, rules, stats, prompt redaction, input validation and a client-scope guard; real Gemini and Supabase acceptance is manual
+
+---
+
+## Mission 12 — Smart Daily Scheduling, Calendar P2A (merged)
 
 Generates a suggested schedule for today from the Today's Plan top 3, placed around busy times on the primary Google Calendar. Users can change start times and lengths with immediate conflict warnings, start a block via Doing Now, and open a prefilled Google Calendar event form per block. Unknown availability (revoked grant, outage, network error) is shown as a warning, never as free time. See [MISSION_12.md](../MISSION_12.md).
 
@@ -73,7 +83,7 @@ Generates a suggested schedule for today from the Today's Plan top 3, placed aro
 - Automated tests cover priority, busy-time conflicts, manual edits, time zones/DST, authorization errors, determinism and calendar links; lint, typecheck, tests and build pass
 - GPT review round 1 addressed: malformed busy data is treated as unknown (never free); calendar links are disabled for conflicting or past blocks and re-checked at click time; links omit task notes unless the user opts in; the time check is taken after the calendar responds and re-run while the page is open
 - Localhost acceptance fix (review round 3): a React duplicate-key error after sign-in (the sibling schedule and calendar sections had the same key) is fixed with namespaced keys; remounts on account change, disconnect and lost authorization are unchanged
-- Awaiting further GPT review and Sam's real-Google manual acceptance checklist (in MISSION_12.md) before merge
+- Merged as PR #3 (November 2026), after the Next.js 16.4.6 security upgrade (PR #4)
 
 ---
 
@@ -132,7 +142,7 @@ Full index: [README.md](../README.md#documentation)
 ## What This Is Not (Yet)
 
 - Not a realtime-synced app (refresh-based only)
-- Not using a real AI/LLM API (classification and planning are rule-based)
+- Not using a real AI/LLM API for tasks (classification and planning are rule-based); Gemini is used only by the poker module (Mission 13)
 - Not managing Google Calendar — AI Planner only reads free/busy availability. The Smart Daily Schedule (P2A) suggests time blocks and offers a link to Google's own event form; it never creates, edits or syncs events itself
 - Not a native mobile app
 

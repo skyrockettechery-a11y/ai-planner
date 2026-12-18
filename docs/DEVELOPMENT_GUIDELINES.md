@@ -169,8 +169,8 @@ Prefer **principles over implementation details** in stable docs. Put volatile d
 - Hardcode Supabase URL or keys
 - Commit `.env.local` or secrets (real values live in Bitwarden; docs use placeholders only)
 - Merge PRs or push to `main` (Sam merges manually)
-- Import `lib/googleCalendar/*`, `lib/supabase/admin.ts` or `lib/supabase/server.ts` from client code (they use `server-only`; the build fails)
-- Add real OpenAI/LLM API without mission approval
+- Import `lib/googleCalendar/*`, `lib/supabase/admin.ts`, `lib/supabase/server.ts`, `lib/poker/gemini/config.ts` or `lib/poker/service.ts` from client code (they use `server-only`; the build fails)
+- Add real OpenAI/LLM API without mission approval (Mission 13 approved Gemini for the poker module only, through `/api/poker/*`; never call it from the browser)
 - Redesign the whole app in a layout mission
 - Auto-delete localStorage on login
 
